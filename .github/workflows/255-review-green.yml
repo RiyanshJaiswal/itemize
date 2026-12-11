@@ -1,0 +1,43 @@
+name: Verify CLI help review fixes
+on:
+  push:
+    branches: [test/255-review-candidate]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      GOMAXPROCS: '2'
+      ITEMIZE_NO_TELEMETRY: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 7ca18669a5df381efd4b8c7e9745526f6488132b
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: go.mod
+      - name: Focused router regression tests
+        run: go test -p 2 ./internal/cli -run 'TestRouter_TopLevel' -count=1 -v
+      - name: Format and diff checks
+        run: |
+          make check-fmt
+          git diff --check 4ba8c9e8fbf938a18d49431293a3b2fc3a7fed7e HEAD
+      - name: Full suite
+        run: go test -p 2 ./...
+      - name: Full race suite
+        run: go test -p 2 -race ./...
+      - name: Build and smoke test CLI without credentials
+        shell: bash
+        run: |
+          go build -p 2 -o "$RUNNER_TEMP/itemize" ./cmd/itemize/
+          "$RUNNER_TEMP/itemize" help > "$RUNNER_TEMP/help.txt"
+          "$RUNNER_TEMP/itemize" --help | diff - "$RUNNER_TEMP/help.txt"
+          set +e
+          "$RUNNER_TEMP/itemize" help >/dev/full
+          rc=$?
+          set -e
+          test "$rc" = 1
