@@ -1,0 +1,33 @@
+name: Verify review regression before fixing
+on:
+  push:
+    branches: [test/255-review-follow-up]
+permissions:
+  contents: read
+jobs:
+  red:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      GOMAXPROCS: '2'
+      ITEMIZE_NO_TELEMETRY: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: e1803bfa429cbf65910355dfead0e0a062cfe7bb
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: go.mod
+      - name: Reproduce write-error failures
+        shell: bash
+        run: |
+          set +e
+          go test -p 2 ./internal/cli -run '^TestRouter_TopLevelHelpWriteFailure$' -count=1 -v > "$RUNNER_TEMP/red.log" 2>&1
+          rc=$?
+          set -e
+          cat "$RUNNER_TEMP/red.log"
+          test "$rc" = 1
+          grep -F -- '--- FAIL: TestRouter_TopLevelHelpWriteFailure/help' "$RUNNER_TEMP/red.log"
+          grep -F -- '--- FAIL: TestRouter_TopLevelHelpWriteFailure/-h' "$RUNNER_TEMP/red.log"
+          grep -F -- '--- FAIL: TestRouter_TopLevelHelpWriteFailure/--help' "$RUNNER_TEMP/red.log"
