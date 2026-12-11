@@ -1,0 +1,58 @@
+name: Reproduce second review findings
+on:
+  push:
+    branches: [test/255-review-round2-red]
+permissions:
+  contents: read
+jobs:
+  red:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      GOMAXPROCS: '2'
+      ITEMIZE_NO_TELEMETRY: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 9bf79abf68b273f0c10ad18e78f234ecdfe45ad1
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: go.mod
+      - name: Reproduce remaining write errors
+        shell: bash
+        run: |
+          set +e
+          go test -p 2 ./internal/cli -run 'TestRouter_(OtherUsageWriteFailures|UnknownCommandUsageWriteFailure)$' -count=1 -v > "$RUNNER_TEMP/red.log" 2>&1
+          rc=$?
+          set -e
+          cat "$RUNNER_TEMP/red.log"
+          test "$rc" = 1
+          for name in empty_args empty_slice unknown_command; do
+            grep -F -- "--- FAIL: TestRouter_OtherUsageWriteFailures/$name" "$RUNNER_TEMP/red.log"
+          done
+          grep -F -- '--- FAIL: TestRouter_UnknownCommandUsageWriteFailure' "$RUNNER_TEMP/red.log"
+          for name in cache_help cache_-h cache_--help; do
+            grep -F -- "--- PASS: TestRouter_OtherUsageWriteFailures/$name" "$RUNNER_TEMP/red.log"
+          done
+      - name: Prove independent command checks detect missing help
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("internal/cli/usage.go")
+          s = p.read_text()
+          start = s.index("\nCommands:\n")
+          end = s.index("\nStatus / History Flags:", start)
+          p.write_text(s[:start] + s[end:])
+          PY
+          set +e
+          go test -p 2 ./internal/cli -run 'TestRouter_TopLevelDispatch/top-level_help' -count=1 -v > "$RUNNER_TEMP/mutant.log" 2>&1
+          rc=$?
+          set -e
+          cat "$RUNNER_TEMP/mutant.log"
+          git restore internal/cli/usage.go
+          test "$rc" = 1
+          for name in help -h --help; do
+            grep -F -- "--- FAIL: TestRouter_TopLevelDispatch/top-level_help_$name" "$RUNNER_TEMP/mutant.log"
+          done
