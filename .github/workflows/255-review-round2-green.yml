@@ -1,0 +1,61 @@
+name: Verify second-round usage corrections
+on:
+  push:
+    branches: [test/255-review-round2-candidate]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      GOMAXPROCS: '2'
+      ITEMIZE_NO_TELEMETRY: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 6d2b018e6028851e4ddc0363da00f53c92c3e1ed
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: go.mod
+      - name: Verify all usage and router regressions
+        run: go test -p 2 ./internal/cli -run 'TestRouter_(TopLevel|OtherUsageWriteFailures|UnknownCommandUsageWriteFailure|Cache)' -count=1 -v
+      - name: Formatting and diff checks
+        run: |
+          make check-fmt
+          git diff --check 7ca18669a5df381efd4b8c7e9745526f6488132b HEAD
+      - name: Full suite
+        run: go test -p 2 ./...
+      - name: Full race suite
+        run: go test -p 2 -race ./...
+      - name: Build and smoke test CLI without credentials
+        shell: bash
+        run: |
+          go build -p 2 -o "$RUNNER_TEMP/itemize" ./cmd/itemize/
+          "$RUNNER_TEMP/itemize" help > "$RUNNER_TEMP/help.txt"
+          for arg in -h --help; do
+            "$RUNNER_TEMP/itemize" "$arg" | diff - "$RUNNER_TEMP/help.txt"
+          done
+          for arg in help -h --help; do
+            "$RUNNER_TEMP/itemize" cache "$arg" | diff - "$RUNNER_TEMP/help.txt"
+          done
+          set +e
+          "$RUNNER_TEMP/itemize" > "$RUNNER_TEMP/empty.txt"
+          empty_rc=$?
+          "$RUNNER_TEMP/itemize" bogus > "$RUNNER_TEMP/unknown.txt"
+          unknown_rc=$?
+          set -e
+          test "$empty_rc" = 1
+          test "$unknown_rc" = 2
+          diff "$RUNNER_TEMP/empty.txt" "$RUNNER_TEMP/help.txt"
+          grep -Fx 'Unknown provider: bogus' "$RUNNER_TEMP/unknown.txt"
+          for args in '' 'bogus' 'help' '-h' '--help' 'cache help' 'cache -h' 'cache --help'; do
+            set +e
+            "$RUNNER_TEMP/itemize" $args >/dev/full 2>"$RUNNER_TEMP/stderr.txt"
+            rc=$?
+            set -e
+            test "$rc" = 1
+            grep -F 'could not write usage:' "$RUNNER_TEMP/stderr.txt"
+          done
